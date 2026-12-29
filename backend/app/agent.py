@@ -15,7 +15,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .agent_tools import ALLOWED_TOOLS, AgentTools, ToolError
-from .llm import extract_json, get_provider
+from .llm import complete_with_backup, extract_json, get_provider
 from .privacy import assert_no_visuals, sanitize_for_llm
 
 log = logging.getLogger("agent")
@@ -85,6 +85,23 @@ class ReasoningAgent(threading.Thread):
         latest["mode"] = getattr(self.s, "ai_mode", "suggest")
         latest["enabled"] = bool(getattr(self.s, "ai_enabled", True))
         latest["language"] = getattr(self.s, "ai_language", "en")
+        # The written summary is from the last reasoning cycle. Occupancy on the
+        # panel must follow the current floor, or the owner sees a stale count.
+        snap = self.pipeline.get_snapshot() or {}
+        rest = snap.get("restaurant") or {}
+        latest["live"] = {
+            "tables_occupied": int(rest.get("tables_occupied") or 0),
+            "tables_total": int(rest.get("tables_total") or 0),
+            "seated_guests": int(rest.get("seated_guests") or 0),
+            "needs_cleaning": int(rest.get("needs_cleaning") or 0),
+            "capacity_pct": int(rest.get("capacity_pct") or 0),
+        }
+        ts = float(latest.get("ts") or 0)
+        latest["summary_age_sec"] = round(max(0.0, time.time() - ts), 1) if ts else None
+        occupied = latest["live"]["tables_occupied"]
+        prev = getattr(self, "_reasoned_occupied", None)
+        if prev is not None and occupied != prev and (not ts or time.time() - ts >= 8):
+            self.request_cycle("occupancy changed")
         return latest
 
     def run(self) -> None:
@@ -179,18 +196,31 @@ class ReasoningAgent(threading.Thread):
         parsed = None
         error = None
         if provider.available():
+            user = (
+                f"Language: {_lang_name(ctx['language'])}. Trigger: {trigger}.\n"
+                f"Allowed tools: {', '.join(ALLOWED_TOOLS)}.\n"
+                f"Floor context JSON:\n{json.dumps(ctx, default=str)}"
+            )
             try:
-                user = (
-                    f"Language: {_lang_name(ctx['language'])}. Trigger: {trigger}.\n"
-                    f"Allowed tools: {', '.join(ALLOWED_TOOLS)}.\n"
-                    f"Floor context JSON:\n{json.dumps(ctx, default=str)}"
-                )
                 raw = provider.complete(SYSTEM_PROMPT, user, json_mode=True)
                 parsed = extract_json(raw)
             except Exception as e:
                 error = str(e)
-                log.warning("LLM reasoning failed, using rules: %s", e)
-                used = "fallback"
+                log.warning("LLM reasoning failed: %s", e)
+                # A test double stays on its own result. A live model may hand off to the other key.
+                if self._provider_override is None:
+                    raw, used, backup_error = complete_with_backup(
+                        SYSTEM_PROMPT, user, json_mode=True,
+                        prefer_indic=getattr(self.s, "ai_language", "en") in ("hi", "hinglish"),
+                    )
+                    if raw:
+                        parsed = extract_json(raw)
+                        error = None
+                    elif backup_error:
+                        error = backup_error
+                        used = "fallback"
+                else:
+                    used = "fallback"
         if not isinstance(parsed, dict) or not isinstance(parsed.get("decisions"), list):
             parsed = self.rule_based(ctx)
             used = "fallback" if not provider.available() or error else used
@@ -226,6 +256,8 @@ class ReasoningAgent(threading.Thread):
         }
         with self._lock:
             self._latest = view
+        snap = self.pipeline.get_snapshot() or {}
+        self._reasoned_occupied = int((snap.get("restaurant") or {}).get("tables_occupied") or 0)
         return view
 
     def _normalize(self, d: dict) -> dict:

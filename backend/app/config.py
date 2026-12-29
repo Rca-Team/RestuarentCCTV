@@ -44,9 +44,10 @@ class Settings:
     leave_confirm_sec: float = 3.0    # absence needed to flip OCCUPIED -> NEEDS_CLEANING
     waiter_visit_sec: float = 1.0     # staff dwell inside zone that counts as a visit
     clean_confirm_sec: float = 2.0    # staff dwell on an empty table that counts as "cleaned"
-    count_window: int = 15            # frames used for median guest-count smoothing
+    count_window: int = 21            # frames used for median guest-count smoothing
     staff_margin_px: float = 25.0     # staff may stand this far outside the zone polygon
     anchor: str = "center"            # "center" (overhead cam) or "foot" (angled cam)
+    seated_max_aspect: float = 0.0    # >0: taller boxes are standing people, not seated guests
     # --- detection -----------------------------------------------------
     yolo_model: str = "yolov8n.pt"
     yolo_conf: float = 0.35
@@ -121,9 +122,10 @@ def load_settings() -> Settings:
         leave_confirm_sec=_num("LEAVE_CONFIRM_SEC", 3.0),
         waiter_visit_sec=_num("WAITER_VISIT_SEC", 1.0),
         clean_confirm_sec=_num("CLEAN_CONFIRM_SEC", 2.0),
-        count_window=int(_num("COUNT_WINDOW", 15)),
+        count_window=int(_num("COUNT_WINDOW", 21)),
         staff_margin_px=_num("STAFF_MARGIN_PX", 25),
         anchor=os.getenv("ANCHOR", "center"),
+        seated_max_aspect=_num("SEATED_MAX_ASPECT", 0),
         yolo_model=os.getenv("YOLO_MODEL", "yolov8n.pt"),
         yolo_conf=_num("YOLO_CONF", 0.25),
         yolo_imgsz=int(_num("YOLO_IMGSZ", 960)),

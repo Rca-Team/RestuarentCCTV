@@ -11,13 +11,15 @@ export default function OwnerChat() {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const end = useRef(null)
+  const list = useRef(null)
 
   useEffect(() => {
     api('/api/ai/chat').then((rows) => setMsgs(rows || [])).catch(() => {})
   }, [])
   useEffect(() => {
-    end.current?.scrollIntoView({ behavior: 'smooth' })
+    // Scroll only the chat list. scrollIntoView also moves the page and hides the AI decisions panel.
+    const el = list.current
+    if (el) el.scrollTop = el.scrollHeight
   }, [msgs, busy])
 
   const send = async (q) => {
@@ -42,7 +44,7 @@ export default function OwnerChat() {
         <h3 className="text-sm font-bold tracking-[0.2em]">{t('chat.title')}</h3>
         <p className="text-[11px] text-slate-500">{t('chat.sub')}</p>
       </div>
-      <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
+      <div ref={list} className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
         {msgs.length === 0 && <p className="py-8 text-center text-sm text-slate-500">{t('chat.empty')}</p>}
         {msgs.map((m, i) => (
           <div key={m.id || i} className={`flex ${m.role === 'owner' ? 'justify-end' : 'justify-start'}`}>
@@ -53,7 +55,6 @@ export default function OwnerChat() {
           </div>
         ))}
         {busy && <p className="text-xs text-slate-500">{t('ai.thinking')}</p>}
-        <div ref={end} />
       </div>
       <div className="flex flex-wrap gap-1.5 px-4 pb-2">
         {HINTS.map((h) => (

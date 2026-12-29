@@ -23,6 +23,8 @@ class StaffInferer:
         self.vote_frames, self.vote_ratio = vote_frames, vote_ratio
         self.min_stops, self.stop_sec, self.forget_sec = min_stops, stop_sec, forget_sec
         self.still_px = still_px
+        # A seated guest's box can drift across a zone line. That is not a second table visit.
+        self.roam_px = 70.0
         self.tracks: dict[int, dict] = {}
 
     def update(self, dets: list[Detection], now: float) -> list[Detection]:
@@ -32,7 +34,8 @@ class StaffInferer:
             st = self.tracks.get(d.track_id)
             if st is None:
                 st = self.tracks[d.track_id] = {"votes": deque(maxlen=self.vote_frames), "zone": None,
-                                                "since": now, "pos0": None, "stops": set(), "sticky": False, "seen": now}
+                                                "since": now, "pos0": None, "stops": set(), "stop_pts": {},
+                                                "sticky": False, "seen": now}
             st["seen"] = now
             st["votes"].append(bool(d.is_staff))
             pt = d.anchor(self.anchor)
@@ -41,7 +44,15 @@ class StaffInferer:
             if zone != st["zone"] or moved or st["pos0"] is None:
                 st["zone"], st["since"], st["pos0"] = zone, now, pt      # walking past does not count as a stop
             elif zone is not None and now - st["since"] >= self.stop_sec:
-                st["stops"].add(zone)
+                prev = st.get("stop_pts") or {}
+                far_enough = all(
+                    ((pt[0] - px) ** 2 + (pt[1] - py) ** 2) ** 0.5 >= self.roam_px
+                    for other, (px, py) in prev.items() if other != zone
+                )
+                if far_enough:
+                    st["stops"].add(zone)
+                    prev[zone] = pt
+                    st["stop_pts"] = prev
             if len(st["stops"]) >= self.min_stops:
                 st["sticky"] = True
             votes = st["votes"]

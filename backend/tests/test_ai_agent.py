@@ -112,6 +112,21 @@ def test_fallback_provider_unavailable():
     assert p.name == "fallback"
 
 
+def test_live_view_uses_current_floor_counts():
+    db, pipe, s = _db(), FakePipeline(), FakeSettings()
+    agent = ReasoningAgent(s, db, pipe, provider=FallbackProvider())
+    agent.reason_once(trigger="test")
+    pipe.get_snapshot = lambda: {
+        "restaurant": {"capacity_pct": 25, "tables_occupied": 1, "tables_total": 2,
+                       "seated_guests": 2, "seat_capacity": 8, "needs_cleaning": 1},
+        "tables": [], "sections": [], "alerts": [], "cameras": [],
+    }
+    view = agent.live_view()
+    assert view["live"]["tables_occupied"] == 1
+    assert view["live"]["seated_guests"] == 2
+    assert view["live"]["needs_cleaning"] == 1
+
+
 def test_rule_based_decisions_logged_without_llm():
     db, pipe, s = _db(), FakePipeline(), FakeSettings()
     agent = ReasoningAgent(s, db, pipe, provider=FallbackProvider())
@@ -208,6 +223,8 @@ def test_owner_chat_hinglish_and_hindi_grounded():
     db.update_session(sid, end_ts=now - 600, guests=4, visits=1, first_visit_ts=now - 3000)
     assert detect_language("aaj lunch kaisa gaya?") == "hinglish"
     assert detect_language("आज लंच कैसा गया?") == "hi"
+    assert detect_language("which table had the slowest service this week?", "hinglish") == "en"
+    assert detect_language("kaunsi table pe sabse slow service hui?") == "hinglish"
     r = answer("aaj lunch kaisa gaya?", db, pipe, s)
     assert r["grounded"] is True
     assert r["provider"] == "fallback"
@@ -215,8 +232,20 @@ def test_owner_chat_hinglish_and_hindi_grounded():
     assert "lunch" in r["answer"].lower() or "Lunch" in r["answer"] or "पार्टी" in r["answer"]
     r2 = answer("which table had the slowest service this week?", db, pipe, s, language="en")
     assert "T02" in r2["answer"]
+    r3 = answer("aaj kitne log aaye?", db, pipe, s, language="hinglish")
+    assert "peak -" not in r3["answer"]
+    assert "aaj" in r3["answer"].lower() or "guest" in r3["answer"].lower()
     hist = db.recent_chat(10)
     assert len(hist) >= 2
+
+
+def test_daily_summary_strips_json_fences():
+    from app.daily_summary import split_bilingual_summary
+    raw = '```json\n{"EN": "Served 12 guests.", "HI": "12 mehmaan aaye."}\n```'
+    en, hi = split_bilingual_summary(raw)
+    assert en == "Served 12 guests."
+    assert hi == "12 mehmaan aaye."
+    assert split_bilingual_summary("plain text") is None
 
 
 def test_daily_summary_whatsapp_payload_and_privacy():

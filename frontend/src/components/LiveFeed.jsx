@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { withToken } from '../api.js'
 import { useI18n } from '../i18n.jsx'
 
@@ -9,6 +9,13 @@ export default function LiveFeed({ mode, fps, cameras = [] }) {
   const [cam, setCam] = useState(null)
   const active = cam || cameras[0]?.id || 'cam1'
   const info = cameras.find((c) => c.id === active)
+  const online = info?.online
+
+  // Camera restart drops the MJPEG connection. Remount so the offline card and the live feed come back.
+  useEffect(() => {
+    setError(false)
+    setNonce((n) => n + 1)
+  }, [online, active, fps === 0])
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70">

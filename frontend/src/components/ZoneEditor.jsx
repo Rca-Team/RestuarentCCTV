@@ -3,8 +3,6 @@ import Icon from './Icon.jsx'
 import { api, withToken } from '../api.js'
 import { useI18n } from '../i18n.jsx'
 
-const W = 960
-const H = 540
 const PALETTE = ['#34d399', '#38bdf8', '#a78bfa', '#f472b6', '#fbbf24', '#fb7185', '#2dd4bf', '#818cf8']
 
 export default function ZoneEditor({ cameras = [] }) {
@@ -29,6 +27,9 @@ export default function ZoneEditor({ cameras = [] }) {
   const tables = zones.tables
   const cur = tables.find((x) => x.id === sel)
   const sections = [...new Set(['A', 'B', 'C', ...tables.map((x) => x.section)])].sort()
+  // Polygons are stored in the camera frame, which is often 1280x720 rather than 960x540.
+  const W = zones.frame?.width || 960
+  const H = zones.frame?.height || 540
 
   const patch = (id, fn) => setZones((z) => ({ ...z, tables: z.tables.map((x) => (x.id === id ? fn(x) : x)) }))
   const toSvg = (e) => {

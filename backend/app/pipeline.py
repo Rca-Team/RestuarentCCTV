@@ -29,6 +29,74 @@ from .table_vision import TableVision
 from .tracker import SimpleTracker
 from .training import active_model_path
 
+
+def guest_anchor_points(det: Detection, anchor: str) -> list[tuple[float, float]]:
+    """Points used to decide which table a guest belongs to.
+
+    Overhead cameras use the box centre, because feet are often hidden.
+    Angled corner cameras use the feet: a foreground guest's box centre sits
+    over the table behind them, while the feet stay at their own table.
+    """
+    cx = (det.x1 + det.x2) / 2
+    if anchor == "foot":
+        return [(cx, det.y2)]
+    h = det.y2 - det.y1
+    return [det.anchor(anchor), (cx, det.y2), (cx, det.y1 + h * 0.4)]
+
+
+def standing_box(det: Detection, max_aspect: float) -> bool:
+    """True when a person box is tall enough to be someone standing, not a seated guest."""
+    if max_aspect <= 0:
+        return False
+    width = max(1.0, det.x2 - det.x1)
+    return (det.y2 - det.y1) / width > max_aspect
+
+
+def box_iou(a: Detection, b: Detection) -> float:
+    """Intersection-over-union of two person boxes. Used to drop duplicate detections."""
+    inter, area_a, area_b = _box_overlap(a, b)
+    if inter <= 0:
+        return 0.0
+    return inter / (area_a + area_b - inter)
+
+
+def box_cover(a: Detection, b: Detection) -> float:
+    """Share of the smaller box that sits inside the other box.
+
+    YOLO often draws a tight box and a larger box on the same seated guest.
+    Those two boxes can have a modest IoU and still be one person.
+    """
+    inter, area_a, area_b = _box_overlap(a, b)
+    if inter <= 0:
+        return 0.0
+    return inter / min(area_a, area_b)
+
+
+def _box_overlap(a: Detection, b: Detection) -> tuple[float, float, float]:
+    ix1, iy1 = max(a.x1, b.x1), max(a.y1, b.y1)
+    ix2, iy2 = min(a.x2, b.x2), min(a.y2, b.y2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    area_a = max(1.0, (a.x2 - a.x1) * (a.y2 - a.y1))
+    area_b = max(1.0, (b.x2 - b.x1) * (b.y2 - b.y1))
+    return inter, area_a, area_b
+
+
+def same_person(a: Detection, b: Detection) -> bool:
+    return box_iou(a, b) >= 0.45 or box_cover(a, b) >= 0.62
+
+
+def drop_duplicate_people(dets: list[Detection]) -> list[Detection]:
+    """Keep the stronger box when two person detections cover the same guest."""
+    people = [d for d in dets if d.cls == "person"]
+    others = [d for d in dets if d.cls != "person"]
+    people.sort(key=lambda d: d.conf, reverse=True)
+    kept: list[Detection] = []
+    for det in people:
+        if any(same_person(det, prev) for prev in kept):
+            continue
+        kept.append(det)
+    return kept + others
+
 log = logging.getLogger("pipeline")
 
 
@@ -96,11 +164,13 @@ class CameraWorker(threading.Thread):
 
     def stop(self) -> None:
         self._stop.set()
+        with self.cond:
+            self.cond.notify_all()
 
     def online(self, now: float) -> bool:
         ref = self.last_frame_ts or self.started_ts
-        if self.last_frame_ts == 0.0:  # never produced a frame: allow a startup grace period
-            return now - ref < max(30.0, self.pipe.s.camera_offline_sec * 3)
+        if self.last_frame_ts == 0.0:  # never produced a frame: alert after the configured offline window
+            return now - ref < self.pipe.s.camera_offline_sec
         return now - ref < self.pipe.s.camera_offline_sec
 
     def _publish(self, img: np.ndarray) -> None:
@@ -129,6 +199,8 @@ class CameraWorker(threading.Thread):
     def run(self) -> None:
         s = self.pipe.s
         gen = ugen = 0
+        # Show a frame immediately. Opening the video and loading YOLO otherwise leaves the dashboard black.
+        self._publish(self._placeholder())
         try:
             if self.is_sim:
                 source, detector = Simulator(self.pipe.zones, s.wait_alert_sec, s.clean_alert_sec), None
@@ -144,6 +216,8 @@ class CameraWorker(threading.Thread):
             return
         period = 1.0 / max(1.0, s.fps)
         ticks: deque[float] = deque(maxlen=30)
+        # Model load can take longer than the offline window. Start the clock when reading begins.
+        self.started_ts = time.time()
         while not self._stop.is_set():
             t0 = time.time()
             try:
@@ -168,7 +242,7 @@ class CameraWorker(threading.Thread):
                         detector.set_uniform(*self.pipe.uniform())
                         ugen = self.pipe.uniform_gen
                     t_det = time.time()
-                    dets = detector.detect(frame)
+                    dets = drop_duplicate_people(detector.detect(frame))
                     self.detect_ms = 0.8 * self.detect_ms + 0.2 * (time.time() - t_det) * 1000
                 now = time.time()
                 self.last_frame_ts = now
@@ -301,6 +375,13 @@ class Pipeline(threading.Thread):
             if fr is None:
                 return
             fh, fw = fr.shape[:2]
+            cur = self.zones or {}
+            zf = cur.get("frame") or {}
+            zw, zh = int(zf.get("width") or 0), int(zf.get("height") or 0)
+            # Same camera framing: keep the hand-drawn table zones instead of replacing them.
+            if cur.get("tables") and zw and zh and abs((fw / max(fh, 1)) - (zw / max(zh, 1))) < 0.03:
+                self.size = (zw, zh)
+                return
             self.size = (960, max(240, int(round(960 * fh / fw / 2)) * 2))
             zones = self._auto_zones(fr, self.size, self.zones)
             self.db.set_setting("zones", zones)
@@ -391,10 +472,18 @@ class Pipeline(threading.Thread):
             return self._snapshot
 
     def wait_frame(self, last_id: int, timeout: float = 1.0, cam: str | None = None) -> tuple[int, bytes]:
-        w = self.workers.get(cam or self.cam_ids[0]) or self.workers[self.cam_ids[0]]
-        with w.cond:
-            w.cond.wait_for(lambda: w.frame_id != last_id, timeout=timeout)
-            return w.frame_id, w.jpeg
+        deadline = time.time() + timeout
+        cam_id = cam or self.cam_ids[0]
+        while True:
+            w = self.workers.get(cam_id) or self.workers[self.cam_ids[0]]
+            with w.cond:
+                # A restarted camera resets frame ids, so any new worker frame must be returned.
+                if w.jpeg and (w.frame_id != last_id or last_id < 0 or w.frame_id < last_id):
+                    return w.frame_id, w.jpeg
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    return w.frame_id, w.jpeg
+                w.cond.wait(timeout=min(0.2, remaining))
 
     def raw_jpeg(self, cam: str | None = None) -> bytes:
         """Un-annotated frame (used by the zone editor)."""
@@ -432,15 +521,16 @@ class Pipeline(threading.Thread):
 
     def _zone_counts(self, cam_id: str, dets: list[Detection]) -> dict[str, tuple[int, bool]]:
         res: dict[str, list] = {t.id: [0, False] for t in self.trackers if self.geometry[t.id]["camera"] == cam_id}
+        counted: list[Detection] = []
         for d in dets:
             if d.cls != "person":
                 continue
             pt = d.anchor(self.s.anchor)
-            # seated people are often partly hidden and sit at the table edge: test the box centre, the feet and a
-            # point slightly above centre, and give each customer to ONE table (the one they are deepest inside)
-            cx, h = (d.x1 + d.x2) / 2, d.y2 - d.y1
-            pts = [pt, (cx, d.y2), (cx, d.y1 + h * 0.4)]
-            if d.is_staff:
+            # Overhead: centre, feet and a point above centre, because seated guests are partly hidden.
+            # Angled (ANCHOR=foot): feet only, so a near guest is not counted on the table behind them.
+            pts = guest_anchor_points(d, self.s.anchor)
+            standing = standing_box(d, self.s.seated_max_aspect)
+            if d.is_staff or standing:
                 for tid in res:
                     if cv2.pointPolygonTest(self.polys[tid], pt, True) >= -self.s.staff_margin_px:
                         res[tid][1] = True
@@ -451,6 +541,10 @@ class Pipeline(threading.Thread):
                 if dist >= -4 and (best is None or dist > best_d):
                     best, best_d = tid, dist
             if best:
+                # YOLO sometimes draws a second box on the same seated guest. Count that person once.
+                if any(same_person(d, prev) for prev in counted):
+                    continue
+                counted.append(d)
                 res[best][0] += 1
         return {k: (v[0], v[1]) for k, v in res.items()}
 

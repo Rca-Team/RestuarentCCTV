@@ -82,6 +82,21 @@ def test_reseat_on_uncleaned_table():
     assert seated and seated[0]["uncleaned"] is True
 
 
+def test_guest_count_ignores_brief_flicker():
+    th = Thresholds(wait_alert_sec=300, clean_alert_sec=120, count_window=9)
+    t = TableTracker("T02", 2, 4, "B", th)
+    run(t, 0, 6, customers=2)
+    assert t.state == State.OCCUPIED and t.guests == 2
+    # median flips to 4 only after the window fills; a short burst must not publish yet
+    run(t, 6.0, 6.6, customers=4)
+    assert t.guests == 2
+    run(t, 6.6, 8.0, customers=2)
+    assert t.guests == 2
+    # a count that stays high does get published
+    run(t, 8, 14, customers=4)
+    assert t.guests == 4
+
+
 def test_single_frame_dropout_is_smoothed():
     t = make()
     run(t, 0, 5, customers=2)
@@ -122,6 +137,16 @@ def test_dirty_signal_moves_free_to_needs_cleaning_and_clean_signal_resets():
         out += t.update(now, 0, False, "clean")
         now += 0.1
     assert t.state == State.FREE and "cleaned" in types(out)
+
+
+def test_guest_count_stays_within_seats_and_ignores_a_short_spike():
+    t = make()
+    run(t, 0, 4, customers=2)
+    assert t.state == State.OCCUPIED and t.guests == 2
+    run(t, 4, 4.3, customers=5)          # one extra detection, and above the 4 seats
+    assert t.guests == 2
+    run(t, 4.3, 8, customers=4)
+    assert t.guests == 4
 
 
 def test_short_dirty_flicker_ignored():

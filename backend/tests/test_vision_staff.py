@@ -76,6 +76,34 @@ def test_item_cue_ignored_when_reference_exists_and_can_be_disabled(tmp_path):
     assert tv0.decide(5, None) is None            # ITEM_MIN=0 turns the item cue off
 
 
+def test_seated_guest_box_drift_is_not_a_second_table_visit():
+    # Two zones share an edge. A seated guest whose feet jitter across that edge
+    # must stay a customer. A waiter who walks to the other table still becomes staff.
+    edge = {"A": (0, 0, 100, 100), "B": (100, 0, 220, 100)}
+
+    def edge_zone(pt):
+        for k, (x1, y1, x2, y2) in edge.items():
+            if x1 <= pt[0] <= x2 and y1 <= pt[1] <= y2:
+                return k
+        return None
+
+    inf = StaffInferer(edge_zone)
+    out = None
+    for step in range(80):
+        now = step * 0.1
+        x = 96 if step < 30 else 108          # stays seated, box drifts 12 px across the line
+        out = inf.update([det(x, 50, 9)], now)
+    assert out[0].is_staff is False
+
+    waiter = StaffInferer(edge_zone)
+    now = 0.0
+    for step in range(160):
+        now = step * 0.1
+        person = det(40, 50, 3) if now < 6 else (det(180, 50, 3) if now > 8 else det(110, 50, 3))
+        out = waiter.update([person], now)
+    assert out[0].is_staff is True
+
+
 def test_walking_through_zones_is_not_roaming_staff():
     inf = StaffInferer(zone_of)
     out = None
