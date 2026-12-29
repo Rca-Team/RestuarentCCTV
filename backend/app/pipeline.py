@@ -226,6 +226,7 @@ class Pipeline(threading.Thread):
         self._active_alerts: dict[tuple[str, str], int] = {}
         self.alert_feed: deque[dict] = deque(maxlen=60)
         self.notifier = Notifier(name_fn=lambda: self.s.restaurant_name)
+        self.on_key_event = None
         self._load_recent_alerts()
 
     # ------------------------------------------------------------- zones
@@ -571,6 +572,11 @@ class Pipeline(threading.Thread):
         self.notifier.send("alert", {"id": aid, "kind": kind, "table": ref_id, "message": message, "ts": now})
         self._dirty = True
         log.info("ALERT %s %s", ref_id, message)
+        if self.on_key_event and not str(kind).startswith("ai_"):
+            try:
+                self.on_key_event("alert", {"id": aid, "kind": kind, "table": ref_id})
+            except Exception:
+                log.exception("on_key_event failed")
 
     def _resolve_alert(self, now: float, kind: str, ref_id: str, reason: str = "") -> None:
         aid = self._active_alerts.pop((ref_id, kind), None)

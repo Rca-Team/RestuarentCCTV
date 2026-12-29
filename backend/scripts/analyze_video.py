@@ -141,6 +141,9 @@ def main() -> None:
         from app.evaluation import evaluate, format_report, load_truth
         summary["accuracy"] = evaluate(samples, load_truth(a.truth), a.grace)
         acc_text = format_report(summary["accuracy"])
+    (out / "samples.json").write_text(json.dumps(
+        [{"t": round(t, 3), "tables": {k: {"state": v[0], "guests": v[1]} for k, v in snap.items()}}
+         for t, snap in samples]))
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     lines = [f"Video: {a.video} ({summary['video_seconds']} s analysed in {summary['wall_seconds']} s, "
              f"{summary['analysis_fps']} fps)",
@@ -152,7 +155,7 @@ def main() -> None:
         lines += ["", acc_text]
     (out / "summary.txt").write_text("\n".join(lines))
     print("\n" + "\n".join(lines))
-    print(f"\nWrote {out}/summary.json, summary.txt" + ("" if a.no_video else ", annotated.mp4"))
+    print(f"\nWrote {out}/summary.json, summary.txt, samples.json" + ("" if a.no_video else ", annotated.mp4"))
 
 
 if __name__ == "__main__":

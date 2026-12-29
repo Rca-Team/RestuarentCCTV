@@ -29,6 +29,8 @@ const P = {
   arrowRight: 'M5 12h14M12 5l7 7-7 7',
   dot: 'M12 9a3 3 0 100 6 3 3 0 000-6z',
   party: 'M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 3a4 4 0 100 8 4 4 0 000-8z',
+  ai: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3zM5 19h14',
+  chat: 'M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z',
 }
 
 export default function Icon({ id, className = 'h-5 w-5', fill = false }) {

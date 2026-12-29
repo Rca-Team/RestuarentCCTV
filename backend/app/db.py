@@ -44,6 +44,33 @@ CREATE TABLE IF NOT EXISTS venues (
     name TEXT NOT NULL, city TEXT, api_key TEXT UNIQUE NOT NULL,
     created_ts REAL NOT NULL, last_seen REAL, summary TEXT
 );
+
+CREATE TABLE IF NOT EXISTS ai_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL, kind TEXT NOT NULL, priority TEXT NOT NULL,
+    title TEXT NOT NULL, reasoning TEXT NOT NULL,
+    table_id TEXT, section TEXT, provider TEXT, trigger TEXT, mode TEXT,
+    payload TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_decisions_ts ON ai_decisions(ts);
+
+CREATE TABLE IF NOT EXISTS ai_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+    table_id TEXT, meta TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ai_chat (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
+    language TEXT, provider TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ai_summaries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL, date TEXT NOT NULL, text TEXT NOT NULL,
+    text_en TEXT, text_hi TEXT, provider TEXT, whatsapp TEXT
+);
 """
 
 
@@ -103,6 +130,10 @@ class Database:
     def sessions_since(self, since_ts: float) -> list[dict]:
         return self._all("SELECT * FROM sessions WHERE start_ts>=? AND end_ts IS NOT NULL ORDER BY start_ts",
                          (since_ts,))
+
+    def sessions_started_since(self, since_ts: float) -> list[dict]:
+        """All parties seated since *since_ts*, including those still at the table."""
+        return self._all("SELECT * FROM sessions WHERE start_ts>=? ORDER BY start_ts", (since_ts,))
 
     def purge_demo(self) -> dict:
         with self._lock:
@@ -188,3 +219,65 @@ class Database:
 
     def delete_venue(self, venue_id: int) -> None:
         self._exec("DELETE FROM venues WHERE id=?", (venue_id,))
+
+    # -- AI reasoning layer --------------------------------------------------------------
+    def add_decision(self, ts: float, kind: str, priority: str, title: str, reasoning: str,
+                     table_id: str | None = None, section: str | None = None, provider: str = "",
+                     trigger: str = "", mode: str = "suggest", payload: dict | None = None) -> int:
+        cur = self._exec(
+            "INSERT INTO ai_decisions(ts,kind,priority,title,reasoning,table_id,section,provider,trigger,mode,payload) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (ts, kind, priority, title, reasoning, table_id, section, provider, trigger, mode,
+             json.dumps(payload or {}, default=str)))
+        return int(cur.lastrowid)
+
+    def recent_decisions(self, limit: int = 40) -> list[dict]:
+        rows = self._all("SELECT * FROM ai_decisions ORDER BY id DESC LIMIT ?", (limit,))
+        for r in rows:
+            try:
+                r["payload"] = json.loads(r.get("payload") or "{}")
+            except Exception:
+                r["payload"] = {}
+        return rows
+
+    def add_note(self, ts: float, kind: str, text: str, table_id: str | None = None,
+                 meta: dict | None = None) -> int:
+        cur = self._exec("INSERT INTO ai_notes(ts,kind,text,table_id,meta) VALUES (?,?,?,?,?)",
+                         (ts, kind, text, table_id, json.dumps(meta or {}, default=str)))
+        return int(cur.lastrowid)
+
+    def recent_notes(self, limit: int = 30) -> list[dict]:
+        rows = self._all("SELECT * FROM ai_notes ORDER BY id DESC LIMIT ?", (limit,))
+        for r in rows:
+            try:
+                r["meta"] = json.loads(r.get("meta") or "{}")
+            except Exception:
+                r["meta"] = {}
+        return rows
+
+    def add_chat(self, ts: float, role: str, text: str, language: str | None = None,
+                 provider: str | None = None) -> int:
+        cur = self._exec("INSERT INTO ai_chat(ts,role,text,language,provider) VALUES (?,?,?,?,?)",
+                         (ts, role, text, language, provider))
+        return int(cur.lastrowid)
+
+    def recent_chat(self, limit: int = 40) -> list[dict]:
+        return list(reversed(self._all("SELECT * FROM ai_chat ORDER BY id DESC LIMIT ?", (limit,))))
+
+    def add_summary(self, ts: float, date: str, text: str, text_en: str, text_hi: str,
+                    provider: str, whatsapp: dict) -> int:
+        cur = self._exec(
+            "INSERT INTO ai_summaries(ts,date,text,text_en,text_hi,provider,whatsapp) VALUES (?,?,?,?,?,?,?)",
+            (ts, date, text, text_en, text_hi, provider, json.dumps(whatsapp, default=str)))
+        return int(cur.lastrowid)
+
+    def latest_summary(self) -> dict | None:
+        rows = self._all("SELECT * FROM ai_summaries ORDER BY id DESC LIMIT 1")
+        if not rows:
+            return None
+        r = rows[0]
+        try:
+            r["whatsapp"] = json.loads(r.get("whatsapp") or "{}")
+        except Exception:
+            r["whatsapp"] = {}
+        return r

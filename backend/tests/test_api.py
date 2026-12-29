@@ -207,3 +207,46 @@ def test_uniform_apply_and_clear(client, owner):
     assert st["enabled"] is True and list(st["low"]) == [5, 100, 100]
     client.post("/api/calibrate/uniform", json={"clear": True}, headers=owner)
     assert client.get("/api/calibrate/status", headers=owner).json()["enabled"] is False
+
+
+def test_ai_endpoints_fallback_without_key(client, owner):
+    st = client.get("/api/ai/status", headers=owner).json()
+    assert st["fallback"] is True and st["provider"] == "fallback"
+    r = client.post("/api/ai/reason", headers=owner)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["decisions"] and body["decisions"][0]["reasoning"]
+    live = client.get("/api/state", headers=owner).json()
+    assert "ai" in live
+    chat = client.post("/api/ai/chat", json={"message": "aaj lunch kaisa gaya?"}, headers=owner)
+    assert chat.status_code == 200 and chat.json()["answer"]
+    assert chat.json()["language"] == "hinglish"
+    listed = client.get("/api/ai/decisions", headers=owner).json()
+    assert listed["history"]
+    summary = client.post("/api/ai/summary/send", headers=owner).json()
+    assert summary["whatsapp"]["channel"] == "whatsapp"
+    assert client.get("/api/ai/summary", headers=owner).json()["text"]
+    # staff cannot chat
+    if client.post("/api/auth/login", json={"username": "sam", "password": "secret12"}).status_code != 200:
+        client.post("/api/users", json={"username": "sam", "password": "secret12", "role": "staff"}, headers=owner)
+    staff = login(client, "sam", "secret12")
+    assert client.post("/api/ai/chat", json={"message": "hello"}, headers=staff).status_code == 403
+    # settings: suggest vs auto
+    assert client.put("/api/settings", json={"ai_mode": "auto", "ai_language": "hi"}, headers=owner).status_code == 200
+    s = client.get("/api/settings", headers=owner).json()
+    assert s["ai_mode"] == "auto" and s["ai_language"] == "hi"
+    assert client.put("/api/settings", json={"ai_mode": "yolo"}, headers=owner).status_code == 422
+    client.put("/api/settings", json={"ai_mode": "suggest", "ai_language": "en"}, headers=owner)
+
+
+def test_onboarding_flow(client, owner):
+    r = client.post("/api/onboarding", json={
+        "restaurant_name": "Sharma Dhaba", "business_type": "dhaba",
+        "language": "hinglish", "staff_contacts": ["Ravi 98xxxxxx"],
+    }, headers=owner)
+    assert r.status_code == 200 and r.json()["complete"] is True
+    assert r.json()["restaurant_name"] == "Sharma Dhaba"
+    cfg = client.get("/api/config").json()
+    assert cfg["onboarding_complete"] is True
+    assert cfg["restaurant_name"] == "Sharma Dhaba"
+    client.put("/api/settings", json={"restaurant_name": "Cafe Doha"}, headers=owner)

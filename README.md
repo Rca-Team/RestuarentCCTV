@@ -48,6 +48,9 @@ restaurant-ai/
 │   │   ├── simulator.py       realistic restaurant simulator (no camera needed)
 │   │   ├── annotator.py       draws boxes / labels / timers
 │   │   ├── analytics.py       weekly report queries
+│   │   ├── agent.py           LLM / rule-based floor reasoning
+│   │   ├── llm.py             Gemini + Sarvam + fallback providers
+│   │   ├── owner_chat.py      Hindi / Hinglish / English owner assistant
 │   │   ├── db.py              SQLite layer
 │   │   └── config.py          env-driven settings
 │   ├── config/zones.json      table polygons, seats, sections
@@ -86,7 +89,7 @@ npm run dev                                           # http://localhost:5173
 The simulator seats guests, sends waiters, and deliberately makes some visits/cleanings late so both alert types fire.
 Thresholds are the real ones (5 min no waiter / 2 min uncleaned); the simulator runs at matching real-life pace. Shorten with `WAIT_ALERT_SEC` / `CLEAN_ALERT_SEC` or in Settings.
 
-Tests: `cd backend && python -m pytest -q` (37 tests: state machine, tracker, auth/roles, settings, zones, camera-offline, reports, hub)
+Tests: `cd backend && python -m pytest -q` (state machine, tracker, auth/roles, settings, zones, camera-offline, reports, hub, AI reasoning with the LLM mocked)
 
 First login when `ADMIN_PASSWORD` is set: user `ADMIN_USER` (default `manager`). If auth is enabled without a password, an `admin` owner is created and its password is printed once in the server log.
 
@@ -179,6 +182,25 @@ The service report is per shift / section / table. Per-*person* metrics would ne
 * **Windows** - double-click `run_simulator.bat` (needs Python 3.10+ and Node 18+).
 * **Tested with real YOLOv8n** on a video file (CPU, ~13 fps) - persons detected, zones mapped, annotated feed OK.
 
+## 6h. AI floor manager (reasoning layer)
+
+The camera pipeline stays rule-based (YOLO + state machine). On top of it, a **reasoning agent** watches the live event/state stream and writes decisions with reasons.
+
+| Piece | What it does |
+|---|---|
+| **Agent** | Every `AI_INTERVAL_SEC` (default 45) and on each new service/cleaning/camera alert: reads table states, recent events, alerts and 24h history, then logs decisions (dispatch waiter, alert triage, walk-in wait, rush warning, staffing, anomalies). |
+| **Suggest vs auto-act** | Settings → AI floor manager. **Suggest only** (default) records decisions. **Auto-act** may run the whitelist: `send_alert`, `escalate_alert`, `notify_staff`, `recommend_seating`, `flag_table`, `write_note`. |
+| **Owner chat** | Dashboard → AI Floor Manager. Ask in English, Hindi or Hinglish (`aaj lunch kaisa gaya?`). Answers are grounded in SQLite. |
+| **Daily summary** | At `DAILY_SUMMARY_HOUR` (default 22:00 restaurant time) a simple Hindi + English close is stored and sent on Telegram/webhook. The webhook body includes a WhatsApp-ready payload. |
+| **Onboarding** | First owner visit: business name, type (restaurant / café / dhaba / shop), language, cameras, staff contacts. |
+| **Providers** | Default **Google Gemini** (`GEMINI_API_KEY`). Optional **Sarvam AI** (`SARVAM_API_KEY`) for Indic text and TTS. **No key required** — the app falls back to the same decision types using rules, including in simulator mode. |
+
+**Privacy:** the LLM only receives structured counts, table states, events and alerts. Video frames and faces are never sent. `PRIVACY_SEND_FRAMES` is the explicit opt-in gate and stays off; this version still does not attach image bytes.
+
+Keys are read from the environment only. Never commit them.
+
+Sales one-pager, INR pricing and the client-site checklist: [`SELLING.md`](SELLING.md).
+
 ## 6d. How the AI tells things apart (and how to tune it)
 
 | Question | How it is decided | Tune with |
@@ -242,7 +264,11 @@ staff colour cue OFF until you click a waiter's shirt (Settings -> Staff uniform
 | `POST /api/alerts/{id}/ack` | acknowledge an alert |
 | `GET /api/analytics/weekly` | weekly report |
 | `GET /api/health` | health check |
+| `GET /api/ai/status` · `/api/ai/decisions` · `POST /api/ai/reason` | AI agent status, decision log, run a cycle now |
+| `POST /api/ai/chat` · `GET /api/ai/chat` | owner assistant (manager+) |
+| `GET /api/ai/summary` · `POST /api/ai/summary/send` | daily owner summary |
+| `GET/POST /api/onboarding` | first-run business setup (owner) |
 
 ## 8. Key settings (`.env`)
 
-`VIDEO_SOURCE` · `WAIT_ALERT_SEC` · `CLEAN_ALERT_SEC` · `OCCUPY_CONFIRM_SEC` · `LEAVE_CONFIRM_SEC` · `ANCHOR` · `YOLO_MODEL` · `YOLO_CONF` · `YOLO_DEVICE` · `STAFF_HSV_LOW/HIGH` · `RESTAURANT_TZ` · `SEED_DEMO_DATA`
+`VIDEO_SOURCE` · `WAIT_ALERT_SEC` · `CLEAN_ALERT_SEC` · `OCCUPY_CONFIRM_SEC` · `LEAVE_CONFIRM_SEC` · `ANCHOR` · `YOLO_MODEL` · `YOLO_CONF` · `YOLO_DEVICE` · `STAFF_HSV_LOW/HIGH` · `RESTAURANT_TZ` · `GEMINI_API_KEY` · `SARVAM_API_KEY` · `AI_MODE` · `AI_LANGUAGE`

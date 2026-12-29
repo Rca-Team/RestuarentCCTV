@@ -61,7 +61,7 @@ export default function Settings() {
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
   const save = async () => {
-    const keys = ['restaurant_name', 'wait_alert_sec', 'clean_alert_sec', 'occupy_confirm_sec', 'leave_confirm_sec', 'waiter_visit_sec', 'clean_confirm_sec', 'camera_offline_sec', 'report_enabled', 'report_weekday', 'report_hour']
+    const keys = ['restaurant_name', 'wait_alert_sec', 'clean_alert_sec', 'occupy_confirm_sec', 'leave_confirm_sec', 'waiter_visit_sec', 'clean_confirm_sec', 'camera_offline_sec', 'report_enabled', 'report_weekday', 'report_hour', 'ai_enabled', 'ai_mode', 'ai_interval_sec', 'ai_language', 'privacy_send_frames', 'daily_summary_enabled', 'daily_summary_hour', 'voice_alerts', 'business_type']
     const body = Object.fromEntries(keys.map((k) => [k, form[k]]))
     try {
       const r = await api('/api/settings', { method: 'PUT', body })
@@ -94,10 +94,11 @@ export default function Settings() {
     </Field>
   )
 
-  const keys = ['restaurant_name', 'wait_alert_sec', 'clean_alert_sec', 'occupy_confirm_sec', 'leave_confirm_sec', 'waiter_visit_sec', 'clean_confirm_sec', 'camera_offline_sec', 'report_enabled', 'report_weekday', 'report_hour']
+  const keys = ['restaurant_name', 'wait_alert_sec', 'clean_alert_sec', 'occupy_confirm_sec', 'leave_confirm_sec', 'waiter_visit_sec', 'clean_confirm_sec', 'camera_offline_sec', 'report_enabled', 'report_weekday', 'report_hour', 'ai_enabled', 'ai_mode', 'ai_interval_sec', 'ai_language', 'privacy_send_frames', 'daily_summary_enabled', 'daily_summary_hour', 'voice_alerts', 'business_type']
   const dirty = isOwner && keys.some((k) => String(form[k]) !== String(s[k]))
   const groups = [
     ['general', 'set.sec.general', 'settings', true],
+    ['ai', 'set.sec.ai', 'ai', true],
     ['alerts', 'set.sec.alerts', 'bell', true],
     ['cameras', 'set.sec.cameras', 'camera', true],
     ['zones', 'set.sec.zones', 'venues', isOwner],
@@ -138,6 +139,61 @@ export default function Settings() {
             {num('camera_offline_sec', t('set.camOffline'))}
           </div>
         </Section>
+          </>
+        )}
+
+        {cur === 'ai' && (
+          <>
+          <Section title={t('set.ai')}>
+            <p className="mb-3 text-xs text-slate-500">{t('set.aiHelp')}</p>
+            <div className="mb-3 flex flex-wrap gap-2 text-xs">
+              <Chip ok={s.ai_provider?.llm_available}>{s.ai_provider?.provider || 'fallback'}</Chip>
+              <Chip ok={s.ai_provider?.gemini_configured}>Gemini {s.ai_provider?.gemini_configured ? t('set.configured') : t('set.notConfigured')}</Chip>
+              <Chip ok={s.ai_provider?.sarvam_configured}>Sarvam {s.ai_provider?.sarvam_configured ? t('set.configured') : t('set.notConfigured')}</Chip>
+            </div>
+            <label className="mb-3 flex items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!isOwner} checked={!!form.ai_enabled} onChange={(e) => set('ai_enabled', e.target.checked)} />
+              {t('set.aiOn')}
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t('set.aiMode')} help={t('set.aiModeHelp')}>
+                <select disabled={!isOwner} value={form.ai_mode || 'suggest'} onChange={(e) => set('ai_mode', e.target.value)} className={inputCls}>
+                  <option value="suggest">{t('set.aiSuggest')}</option>
+                  <option value="auto">{t('set.aiAuto')}</option>
+                </select>
+              </Field>
+              <Field label={t('set.aiLang')}>
+                <select disabled={!isOwner} value={form.ai_language || 'en'} onChange={(e) => set('ai_language', e.target.value)} className={inputCls}>
+                  <option value="en">English</option>
+                  <option value="hi">हिन्दी</option>
+                  <option value="hinglish">Hinglish</option>
+                </select>
+              </Field>
+              {num('ai_interval_sec', t('set.aiInterval'), t('set.aiIntervalHelp'))}
+              <Field label={t('onb.type')}>
+                <select disabled={!isOwner} value={form.business_type || 'restaurant'} onChange={(e) => set('business_type', e.target.value)} className={inputCls}>
+                  <option value="restaurant">{t('onb.restaurant')}</option>
+                  <option value="cafe">{t('onb.cafe')}</option>
+                  <option value="dhaba">{t('onb.dhaba')}</option>
+                  <option value="shop">{t('onb.shop')}</option>
+                </select>
+              </Field>
+            </div>
+            <label className="mt-3 flex items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!isOwner} checked={!!form.daily_summary_enabled} onChange={(e) => set('daily_summary_enabled', e.target.checked)} />
+              {t('set.dailyOn')}
+            </label>
+            <div className="mt-2 max-w-xs">{num('daily_summary_hour', t('set.dailyHour'), t('set.dailyHourHelp'))}</div>
+            <label className="mt-3 flex items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!isOwner} checked={!!form.voice_alerts} onChange={(e) => set('voice_alerts', e.target.checked)} />
+              {t('set.voice')}
+            </label>
+            <label className="mt-3 flex items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!isOwner} checked={!!form.privacy_send_frames} onChange={(e) => set('privacy_send_frames', e.target.checked)} />
+              {t('set.privacyFrames')}
+            </label>
+            <p className="mt-2 text-[11px] text-slate-500">{t('set.privacyHelp')}</p>
+          </Section>
           </>
         )}
 
@@ -189,22 +245,18 @@ export default function Settings() {
             </ul>
           </Section>
             {isOwner && (
-        <Section title="Video source - real video / live CCTV">
-          <VideoSource />
-        </Section>
-      )}
-
+              <Section title="Video source - real video / live CCTV">
+                <VideoSource />
+              </Section>
             )}
           </>
         )}
 
         {cur === 'zones' && isOwner && (
           <>
-        <Section title={t('set.zones')}>
-          <ZoneEditor cameras={s.cameras} />
-        </Section>
-      )}
-
+            <Section title={t('set.zones')}>
+              <ZoneEditor cameras={s.cameras} />
+            </Section>
           </>
         )}
 
@@ -238,8 +290,6 @@ export default function Settings() {
           </div>
           {userErr && <p className="mt-2 text-xs text-red-300">{userErr}</p>}
         </Section>
-      )}
-
           </>
         )}
 
