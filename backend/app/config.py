@@ -83,11 +83,26 @@ class Settings:
     hub_enabled: bool = False         # this instance acts as the central hub
     hub_url: str = ""                 # edge: push summaries to this hub
     hub_key: str = ""
+    # --- AI reasoning layer ---------------------------------------------------
+    ai_enabled: bool = True
+    ai_mode: str = "suggest"          # suggest | auto
+    ai_interval_sec: float = 45.0
+    ai_language: str = "en"           # en | hi | hinglish
+    business_type: str = "restaurant"  # restaurant | cafe | dhaba | shop
+    staff_contacts: list = field(default_factory=list)
+    onboarding_complete: bool = False
+    privacy_send_frames: bool = False  # opt-in; default never send frames/faces to the LLM
+    daily_summary_enabled: bool = True
+    daily_summary_hour: int = 22
+    voice_alerts: bool = False        # Sarvam TTS when SARVAM_API_KEY is set
 
     # settings that managers/owners may change at runtime from the dashboard (persisted in SQLite)
     RUNTIME_KEYS = ("wait_alert_sec", "clean_alert_sec", "occupy_confirm_sec", "leave_confirm_sec",
                     "waiter_visit_sec", "clean_confirm_sec", "restaurant_name", "report_enabled",
-                    "report_weekday", "report_hour", "camera_offline_sec")
+                    "report_weekday", "report_hour", "camera_offline_sec",
+                    "ai_enabled", "ai_mode", "ai_interval_sec", "ai_language", "business_type",
+                    "staff_contacts", "onboarding_complete", "privacy_send_frames",
+                    "daily_summary_enabled", "daily_summary_hour", "voice_alerts")
 
     def load_zones(self) -> dict:
         with open(self.zones_file, "r", encoding="utf-8") as f:
@@ -137,6 +152,15 @@ def load_settings() -> Settings:
         hub_enabled=_bool("HUB_ENABLED", False),
         hub_url=os.getenv("HUB_URL", "").rstrip("/"),
         hub_key=os.getenv("HUB_KEY", ""),
+        ai_enabled=_bool("AI_ENABLED", True),
+        ai_mode=os.getenv("AI_MODE", "suggest"),
+        ai_interval_sec=_num("AI_INTERVAL_SEC", 45),
+        ai_language=os.getenv("AI_LANGUAGE", "en"),
+        business_type=os.getenv("BUSINESS_TYPE", "restaurant"),
+        daily_summary_enabled=_bool("DAILY_SUMMARY", True),
+        daily_summary_hour=int(_num("DAILY_SUMMARY_HOUR", 22)),
+        voice_alerts=_bool("VOICE_ALERTS", False),
+        privacy_send_frames=_bool("PRIVACY_SEND_FRAMES", False),
     )
     s.auth_enabled = _bool("AUTH_ENABLED", bool(s.admin_password))
     if not s.auth_secret:

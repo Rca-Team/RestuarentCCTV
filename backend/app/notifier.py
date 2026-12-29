@@ -51,6 +51,9 @@ class Notifier:
             if event == "report":
                 self._deliver_report(a)
                 continue
+            if event == "daily_summary":
+                self._deliver_daily(a)
+                continue
             text = (f"{ICON.get(a['kind'], '⚠️')} ALERT · {self.restaurant}\n{a['message']}"
                     if event == "alert" else f"✅ Resolved · {a['table']} ({a['kind']})")
             # each channel on its own thread: a slow webhook must never delay Telegram or the next alert
@@ -68,6 +71,24 @@ class Notifier:
             return False
         self._q.put(("report", {"text": text, "pdf": pdf, "filename": filename}))
         return True
+
+    def send_daily_summary(self, text: str, whatsapp: dict | None = None) -> bool:
+        """Queue the end-of-day owner summary (Telegram + webhook, WhatsApp-ready JSON)."""
+        if not self.enabled:
+            return False
+        self._q.put(("daily_summary", {"text": text, "whatsapp": whatsapp or {}}))
+        return True
+
+    def _deliver_daily(self, r: dict) -> None:
+        text = r.get("text") or ""
+        wa = r.get("whatsapp") or {}
+        if self.webhook:
+            self._post(self.webhook, {
+                "event": "daily_summary", "restaurant": self.restaurant, "text": text,
+                "whatsapp": wa, "channel": "whatsapp"})
+        if self.tg_token and self.tg_chat:
+            self._post(f"https://api.telegram.org/bot{self.tg_token}/sendMessage",
+                       {"chat_id": self.tg_chat, "text": text})
 
     def _deliver_report(self, r: dict) -> None:
         if self.webhook:

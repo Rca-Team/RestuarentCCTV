@@ -16,11 +16,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .agent import ReasoningAgent
+from .agent_tools import AgentTools
 from .analytics import weekly_report
 from .auth import RANK, AuthMiddleware, AuthService, hash_password
 from .config import load_settings
+from .daily_summary import DailySummaryScheduler
 from .db import Database
 from .hub import HubPusher, make_api_key
+from .llm import SarvamProvider, provider_status, sarvam_key
+from .owner_chat import answer as owner_answer
 from .pipeline import Pipeline
 from .reports import ReportScheduler, build_pdf, build_text
 from .training import CLASSES, Studio
@@ -57,6 +62,10 @@ def make_report() -> dict:
 scheduler = ReportScheduler(settings, db, pipeline, make_report)
 studio = Studio(settings, db, pipeline)
 hub_pusher = HubPusher(settings, pipeline, lambda: make_report()["kpis"]) if settings.hub_url and settings.hub_key else None
+agent_tools = AgentTools(db, pipeline)
+agent = ReasoningAgent(settings, db, pipeline, tools=agent_tools)
+pipeline.on_key_event = lambda kind, payload: agent.request_cycle(kind)
+daily_summary = DailySummaryScheduler(settings, db, pipeline, make_report, pipeline.notifier)
 
 
 @asynccontextmanager
@@ -68,16 +77,20 @@ async def lifespan(app: FastAPI):
         log.warning("No users yet - created owner 'admin' with password: %s  (change it in Settings)", pw)
     pipeline.start()
     scheduler.start()
+    agent.start()
+    daily_summary.start()
     if hub_pusher:
         hub_pusher.start()
     yield
     pipeline.stop()
     scheduler.stop()
+    agent.stop()
+    daily_summary.stop()
     if hub_pusher:
         hub_pusher.stop()
 
 
-app = FastAPI(title="Smart Restaurant Table Management (CCTV AI)", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Smart Restaurant Table Management (CCTV AI)", version="0.3.0", lifespan=lifespan)
 app.add_middleware(AuthMiddleware, auth=auth)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 
@@ -107,8 +120,11 @@ def health():
 @app.get("/api/config")
 def config():
     return {"auth_required": auth.enabled, "restaurant_name": settings.restaurant_name,
-            "features": {"hub": settings.hub_enabled}, "mode": pipeline.mode,
-            "cameras": pipeline.cam_ids, "timezone": settings.timezone}
+            "features": {"hub": settings.hub_enabled, "ai": True}, "mode": pipeline.mode,
+            "cameras": pipeline.cam_ids, "timezone": settings.timezone,
+            "onboarding_complete": bool(settings.onboarding_complete),
+            "ai": provider_status(), "ai_language": settings.ai_language,
+            "business_type": settings.business_type}
 
 
 @app.post("/api/auth/login")
@@ -128,9 +144,16 @@ def me(user: dict = staff):
 
 
 # --------------------------------------------------------------- live data
+def _live_state() -> dict:
+    snap = dict(pipeline.get_snapshot() or {})
+    snap["ai"] = agent.live_view()
+    snap["ai_notes"] = db.recent_notes(8)
+    return snap
+
+
 @app.get("/api/state")
 def state(user: dict = staff):
-    return pipeline.get_snapshot()
+    return _live_state()
 
 
 @app.get("/api/zones")
@@ -291,7 +314,7 @@ async def ws_endpoint(ws: WebSocket):
     await ws.accept()
     try:
         while True:
-            await ws.send_json(pipeline.get_snapshot())
+            await ws.send_json(_live_state())
             await asyncio.sleep(0.5)
     except (WebSocketDisconnect, RuntimeError):
         pass
@@ -339,12 +362,22 @@ def _settings_view() -> dict:
                      "simulator" if c["sim"] else "rtsp/file"} for c in pipeline.get_snapshot().get("cameras", [])],
         "hub": {"enabled": s.hub_enabled, "pushing_to": s.hub_url or None},
         "bytetrack": s.use_bytetrack,
+        "ai_enabled": s.ai_enabled, "ai_mode": s.ai_mode, "ai_interval_sec": s.ai_interval_sec,
+        "ai_language": s.ai_language, "business_type": s.business_type,
+        "staff_contacts": s.staff_contacts, "onboarding_complete": s.onboarding_complete,
+        "privacy_send_frames": s.privacy_send_frames,
+        "daily_summary_enabled": s.daily_summary_enabled, "daily_summary_hour": s.daily_summary_hour,
+        "voice_alerts": s.voice_alerts, "ai_provider": provider_status(),
     }
 
 
 _LIMITS = {"wait_alert_sec": (5, 7200), "clean_alert_sec": (5, 7200), "occupy_confirm_sec": (0.2, 30),
            "leave_confirm_sec": (0.5, 120), "waiter_visit_sec": (0.2, 60), "clean_confirm_sec": (0.2, 60),
-           "camera_offline_sec": (3, 600), "report_weekday": (0, 6), "report_hour": (0, 23)}
+           "camera_offline_sec": (3, 600), "report_weekday": (0, 6), "report_hour": (0, 23),
+           "ai_interval_sec": (15, 600), "daily_summary_hour": (0, 23)}
+_BOOL_KEYS = {"report_enabled", "ai_enabled", "onboarding_complete", "privacy_send_frames",
+              "daily_summary_enabled", "voice_alerts"}
+_STR_KEYS = {"restaurant_name", "ai_mode", "ai_language", "business_type"}
 
 
 @app.get("/api/settings")
@@ -360,11 +393,29 @@ def put_settings(body: dict = Body(...), user: dict = owner):
             continue
         if k == "restaurant_name":
             v = str(v).strip()[:80] or settings.restaurant_name
-        elif k == "report_enabled":
+        elif k in _BOOL_KEYS:
             v = bool(v)
+        elif k == "ai_mode":
+            v = str(v).strip().lower()
+            if v not in ("suggest", "auto"):
+                raise HTTPException(422, "ai_mode must be suggest or auto")
+        elif k == "ai_language":
+            v = str(v).strip().lower()
+            if v not in ("en", "hi", "hinglish"):
+                raise HTTPException(422, "ai_language must be en, hi or hinglish")
+        elif k == "business_type":
+            v = str(v).strip().lower()[:40] or "restaurant"
+        elif k == "staff_contacts":
+            if isinstance(v, str):
+                v = [x.strip() for x in v.split(",") if x.strip()]
+            if not isinstance(v, list):
+                raise HTTPException(422, "staff_contacts must be a list")
+            v = [str(x).strip()[:80] for x in v if str(x).strip()][:20]
+        elif k in _STR_KEYS:
+            v = str(v).strip()
         else:
             try:
-                v = float(v) if k not in ("report_weekday", "report_hour") else int(v)
+                v = float(v) if k not in ("report_weekday", "report_hour", "daily_summary_hour") else int(v)
             except (TypeError, ValueError):
                 raise HTTPException(422, f"{k} must be a number")
             lo, hi = _LIMITS[k]
@@ -682,6 +733,106 @@ def studio_delete_model(name: str, user: dict = owner):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+# -------------------------------------------------------------------- AI layer
+@app.get("/api/ai/status")
+def ai_status(user: dict = staff):
+    return {**provider_status(), "enabled": settings.ai_enabled, "mode": settings.ai_mode,
+            "language": settings.ai_language, "interval_sec": settings.ai_interval_sec,
+            "privacy_send_frames": settings.privacy_send_frames,
+            "live": agent.live_view()}
+
+
+@app.get("/api/ai/decisions")
+def ai_decisions(limit: int = 40, user: dict = staff):
+    return {"live": agent.live_view(), "history": db.recent_decisions(min(limit, 100)),
+            "notes": db.recent_notes(20)}
+
+
+@app.post("/api/ai/reason")
+def ai_reason(user: dict = manager):
+    return agent.reason_once(trigger="manual")
+
+
+@app.post("/api/ai/chat")
+def ai_chat(body: dict = Body(...), user: dict = manager):
+    q = str(body.get("message") or body.get("q") or "").strip()
+    if not q:
+        raise HTTPException(422, "message required")
+    lang = body.get("language")
+    return owner_answer(q, db, pipeline, settings, make_report, language=lang)
+
+
+@app.get("/api/ai/chat")
+def ai_chat_history(user: dict = manager):
+    return db.recent_chat(40)
+
+
+@app.get("/api/ai/summary")
+def ai_summary_latest(user: dict = manager):
+    return db.latest_summary() or {"text": None}
+
+
+@app.post("/api/ai/summary/send")
+def ai_summary_send(user: dict = manager):
+    rec = daily_summary.run_now(send=True)
+    rec["delivered"] = bool(pipeline.notifier.enabled)
+    return rec
+
+
+@app.post("/api/ai/tts")
+def ai_tts(body: dict = Body(...), user: dict = staff):
+    if not settings.voice_alerts or not sarvam_key():
+        raise HTTPException(409, "voice alerts need VOICE_ALERTS=1 and SARVAM_API_KEY")
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(422, "text required")
+    wav = SarvamProvider(sarvam_key()).tts(text, body.get("language_code") or "hi-IN")
+    if not wav:
+        raise HTTPException(502, "TTS failed")
+    return Response(wav, media_type="audio/wav")
+
+
+@app.get("/api/onboarding")
+def get_onboarding(user: dict = owner):
+    return {
+        "complete": bool(settings.onboarding_complete),
+        "restaurant_name": settings.restaurant_name,
+        "business_type": settings.business_type,
+        "language": settings.ai_language,
+        "staff_contacts": settings.staff_contacts,
+        "cameras": pipeline.cam_ids,
+        "timezone": settings.timezone,
+    }
+
+
+@app.post("/api/onboarding")
+def post_onboarding(body: dict = Body(...), user: dict = owner):
+    name = str(body.get("restaurant_name") or body.get("name") or "").strip()[:80]
+    if name:
+        settings.restaurant_name = name
+        db.set_setting("restaurant_name", name)
+    btype = str(body.get("business_type") or settings.business_type).strip().lower()[:40]
+    settings.business_type = btype or "restaurant"
+    db.set_setting("business_type", settings.business_type)
+    lang = str(body.get("language") or settings.ai_language).strip().lower()
+    if lang in ("en", "hi", "hinglish"):
+        settings.ai_language = lang
+        db.set_setting("ai_language", lang)
+    contacts = body.get("staff_contacts") or []
+    if isinstance(contacts, str):
+        contacts = [x.strip() for x in contacts.split(",") if x.strip()]
+    settings.staff_contacts = [str(x).strip()[:80] for x in contacts if str(x).strip()][:20]
+    db.set_setting("staff_contacts", settings.staff_contacts)
+    tz = str(body.get("timezone") or "").strip()
+    if tz:
+        settings.timezone = tz
+        db.set_setting("timezone", tz)  # informational; process TZ still comes from env unless restarted
+    settings.onboarding_complete = True
+    db.set_setting("onboarding_complete", True)
+    pipeline.apply_settings()
+    return get_onboarding(user)
 
 
 # Serve the built dashboard (npm run build) if present -> single-process production deploy.

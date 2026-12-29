@@ -16,6 +16,9 @@ import Icon from './components/Icon.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import AlertBanner from './components/AlertBanner.jsx'
 import Login from './components/Login.jsx'
+import AiPanel from './components/AiPanel.jsx'
+import AiHome from './components/AiHome.jsx'
+import Onboarding from './components/Onboarding.jsx'
 
 function Main() {
   const { user, config, can, logout } = useAuth()
@@ -33,6 +36,7 @@ function Main() {
   const alertSig = useAlertNotifier(state?.alerts, t)
   const tabs = [
     ['live', 'tab.live', can('staff')],
+    ['ai', 'tab.ai', can('manager')],
     ['analytics', 'tab.analytics', can('manager')],
     ['settings', 'tab.settings', can('manager')],
     ['studio', 'tab.studio', can('owner')],
@@ -57,6 +61,7 @@ function Main() {
   const name = state?.restaurant_name || config?.restaurant_name
 
   const [menu, setMenu] = useState(false)
+  const [needOnboard, setNeedOnboard] = useState(() => can('owner') && config && config.onboarding_complete === false)
   const activeAlerts = (state?.alerts || []).filter((a) => !a.resolved).length
   const title = t(tabs.find((x) => x[0] === tab)?.[1] || 'tab.live')
 
@@ -72,8 +77,8 @@ function Main() {
           title={t('staff.enable')} aria-label={t('staff.enable')}>
           <Icon id={alertSig.enabled ? 'bell' : 'bellOff'} className="mx-auto h-5 w-5" />
         </button>
-        <button onClick={() => setLang(lang === 'en' ? 'ar' : 'en')} className="rounded-md bg-slate-800 px-2 py-2 hover:bg-slate-700">
-          {lang === 'en' ? 'ع' : 'EN'}
+        <button onClick={() => setLang(lang === 'en' ? 'hi' : lang === 'hi' ? 'ar' : 'en')} className="rounded-md bg-slate-800 px-2 py-2 hover:bg-slate-700">
+          {lang === 'en' ? 'हि' : lang === 'hi' ? 'ع' : 'EN'}
         </button>
       </div>
       {config?.auth_required && (
@@ -123,8 +128,10 @@ function Main() {
             <div className="order-2 xl:order-none xl:col-span-7 xl:row-start-2"><AlertPanel alerts={state?.alerts} /></div>
             <div className="order-1 xl:order-none xl:col-span-5 xl:col-start-8 xl:row-span-2 xl:row-start-1"><FloorPlan state={state} /></div>
           </div>
+          {can('manager') && <AiPanel live={state?.ai} compact />}
         </div>
       )}
+      {tab === 'ai' && <AiHome live={state?.ai} />}
       {tab === 'analytics' && <Analytics />}
       {tab === 'settings' && <Settings />}
       {tab === 'studio' && <Studio />}
@@ -132,6 +139,7 @@ function Main() {
       {tab === 'staff' && <StaffView state={state} alertsOn={alertSig.enabled} onEnable={alertSig.enable} />}
         </div>
       </main>
+      {needOnboard && can('owner') && <Onboarding onDone={() => setNeedOnboard(false)} />}
     </div>
   )
 }
