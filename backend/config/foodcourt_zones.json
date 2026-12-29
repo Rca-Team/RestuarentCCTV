@@ -1,0 +1,54 @@
+{
+  "frame": { "width": 960, "height": 540 },
+  "sections": [
+    { "id": "A", "name": "Foreground" },
+    { "id": "B", "name": "Mid floor" }
+  ],
+  "tables": [
+    {
+      "id": "T01", "number": 1, "seats": 4, "section": "A", "shape": "rect",
+      "polygon": [[2, 248], [248, 238], [262, 470], [2, 485]],
+      "table_bbox": [70, 270, 230, 370]
+    },
+    {
+      "id": "T02", "number": 2, "seats": 4, "section": "A", "shape": "rect",
+      "polygon": [[258, 228], [424, 220], [430, 368], [252, 376]],
+      "table_bbox": [270, 300, 420, 400]
+    },
+    {
+      "id": "T03", "number": 3, "seats": 4, "section": "A", "shape": "rect",
+      "polygon": [[250, 378], [560, 368], [612, 539], [228, 539]],
+      "table_bbox": [275, 385, 530, 525]
+    },
+    {
+      "id": "T04", "number": 4, "seats": 4, "section": "A", "shape": "rect",
+      "polygon": [[655, 328], [959, 318], [959, 539], [640, 539]],
+      "table_bbox": [760, 360, 955, 510]
+    },
+    {
+      "id": "T05", "number": 5, "seats": 4, "section": "B", "shape": "rect",
+      "polygon": [[2, 182], [252, 176], [256, 244], [2, 250]],
+      "table_bbox": [40, 185, 230, 245]
+    },
+    {
+      "id": "T06", "number": 6, "seats": 4, "section": "B", "shape": "rect",
+      "polygon": [[266, 138], [452, 132], [456, 222], [260, 228]],
+      "table_bbox": [300, 155, 430, 215]
+    },
+    {
+      "id": "T07", "number": 7, "seats": 4, "section": "B", "shape": "rect",
+      "polygon": [[498, 168], [648, 160], [656, 322], [490, 330]],
+      "table_bbox": [520, 200, 630, 280]
+    },
+    {
+      "id": "T08", "number": 8, "seats": 4, "section": "B", "shape": "rect",
+      "polygon": [[652, 196], [828, 190], [838, 322], [646, 328]],
+      "table_bbox": [690, 215, 825, 300]
+    },
+    {
+      "id": "T09", "number": 9, "seats": 4, "section": "B", "shape": "rect",
+      "polygon": [[846, 178], [959, 172], [959, 318], [840, 324]],
+      "table_bbox": [870, 205, 955, 295]
+    }
+  ]
+}
