@@ -1,0 +1,30 @@
+{
+  "frame": { "width": 1280, "height": 720 },
+  "sections": [
+    { "id": "A", "name": "Back tables" },
+    { "id": "B", "name": "Middle tables" },
+    { "id": "C", "name": "Front table" }
+  ],
+  "tables": [
+    {
+      "id": "T01", "number": 1, "seats": 4, "section": "A", "shape": "rect",
+      "polygon": [[620, 250], [1040, 246], [1050, 418], [610, 422]],
+      "table_bbox": [800, 210, 980, 310]
+    },
+    {
+      "id": "T02", "number": 2, "seats": 4, "section": "A", "shape": "rect",
+      "polygon": [[610, 423], [1060, 419], [1070, 528], [600, 532]],
+      "table_bbox": [760, 360, 1000, 470]
+    },
+    {
+      "id": "T03", "number": 3, "seats": 4, "section": "B", "shape": "rect",
+      "polygon": [[590, 533], [1100, 529], [1120, 658], [580, 662]],
+      "table_bbox": [740, 530, 1020, 610]
+    },
+    {
+      "id": "T04", "number": 4, "seats": 6, "section": "C", "shape": "rect",
+      "polygon": [[540, 663], [1160, 659], [1210, 718], [530, 719]],
+      "table_bbox": [740, 650, 1080, 712]
+    }
+  ]
+}

@@ -92,7 +92,10 @@ def test_no_demo_data_and_production_thresholds(client, owner):
     st = client.get("/api/state", headers=owner).json()
     assert "demo" not in st["thresholds"]
     wk = client.get("/api/analytics/weekly", headers=owner).json()
-    assert sum(d.get("parties", 0) for d in wk.get("daily", [])) == 0     # no fabricated history
+    from app.main import db
+    real = db.sessions_started_since(0)
+    assert all(not s.get("is_demo") for s in real)     # no fabricated history
+    assert wk["kpis"]["total_parties"] == len(real)
 
 
 def test_ack_records_name(client, owner):

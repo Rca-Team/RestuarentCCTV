@@ -18,6 +18,7 @@ export default function AiPanel({ live, compact = false }) {
   const [busy, setBusy] = useState(false)
   const view = live || {}
   const decisions = view.decisions || []
+  const floor = view.live
 
   const load = () => api('/api/ai/decisions').then((r) => setHist(r.history || [])).catch(() => {})
   useEffect(() => {
@@ -45,12 +46,24 @@ export default function AiPanel({ live, compact = false }) {
         <div>
           <h3 className="text-sm font-bold tracking-[0.2em]">{t('ai.title')}</h3>
           <p className="text-[11px] text-slate-500">
-            {view.summary || t('ai.waiting')}
+            {floor
+              ? t('ai.liveFloor', {
+                  occ: floor.tables_occupied,
+                  total: floor.tables_total,
+                  guests: floor.seated_guests,
+                  dirty: floor.needs_cleaning,
+                })
+              : (view.summary || t('ai.waiting'))}
             {' · '}
             {view.provider === 'fallback' || !view.provider ? t('ai.fallback') : view.provider}
             {' · '}
             {view.mode === 'auto' ? t('ai.auto') : t('ai.suggest')}
           </p>
+          {view.summary && (
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+              {t('ai.lastNote')}: {view.summary}
+            </p>
+          )}
         </div>
         {can('manager') && (
           <button onClick={run} disabled={busy} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold hover:bg-slate-700 disabled:opacity-50">

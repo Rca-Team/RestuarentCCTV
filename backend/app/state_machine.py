@@ -61,6 +61,8 @@ class TableTracker:
         self.wait_alert_active = False
         self.clean_alert_active = False
         self._counts: deque[int] = deque(maxlen=max(1, th.count_window))
+        self._cand_guests: int | None = None
+        self._cand_hits = 0
         self._occ_since: float | None = None
         self._free_since: float | None = None
         self._staff_since: float | None = None
@@ -85,12 +87,38 @@ class TableTracker:
         self._occ_since = None
         self._visit_counted = False
         self.reserved, self.reserved_by = False, None
+        self._cand_guests, self._cand_hits = None, 0
         return {"type": "seated", "table": self.id, "guests": guests, "uncleaned": uncleaned}
+
+    def _hold_guest_count(self, smooth: int) -> None:
+        """Keep the published guest count until a new median has lasted several frames.
+
+        A one- or two-frame detection blip should not make the floor plan jump
+        between 2 and 4 guests.
+        """
+        if smooth == self.guests:
+            self._cand_guests, self._cand_hits = None, 0
+            return
+        if smooth == self._cand_guests:
+            self._cand_hits += 1
+        else:
+            self._cand_guests, self._cand_hits = smooth, 1
+        hold = max(4, self.th.count_window // 2)
+        # A higher count is usually a duplicate box or someone walking past. Wait longer before showing it.
+        if smooth > self.guests:
+            hold = max(hold, self.th.count_window)
+        if self._cand_hits >= hold:
+            self.guests = smooth
+            self._cand_guests, self._cand_hits = None, 0
 
     def update(self, now: float, customers: int, staff_present: bool, table_signal: str | None = None) -> list[dict]:
         th = self.th
         ev: list[dict] = []
-        self._counts.append(int(customers))
+        # A 4-seat table should not publish 5 guests because of one extra detection.
+        counted = int(customers)
+        if self.seats > 0:
+            counted = min(counted, self.seats)
+        self._counts.append(counted)
         smooth = int(round(statistics.median(self._counts)))
 
         # staff dwell tracking (continuous presence in / next to the zone)
@@ -122,8 +150,8 @@ class TableTracker:
         elif self.state == State.OCCUPIED:
             if smooth > 0:
                 self._free_since = None
-                self.guests = smooth
-                self.peak_guests = max(self.peak_guests, smooth)
+                self._hold_guest_count(smooth)
+                self.peak_guests = max(self.peak_guests, self.guests)
 
                 # waiter visit = staff stays in the zone long enough (once per dwell)
                 if dwell >= th.waiter_visit_sec and not self._visit_counted:

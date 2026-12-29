@@ -189,6 +189,30 @@ def get_provider(prefer_indic: bool = False) -> LLMProvider:
     return FallbackProvider()
 
 
+def complete_with_backup(system: str, user: str, json_mode: bool = False,
+                         prefer_indic: bool = False) -> tuple[str | None, str, str | None]:
+    """Call the chosen model. If it errors, try the other configured model before giving up.
+
+    Returns (text, provider name, error). text is None when every model failed.
+    """
+    primary = get_provider(prefer_indic=prefer_indic)
+    order = [primary]
+    if primary.name != "sarvam" and sarvam_key():
+        order.append(SarvamProvider(sarvam_key(), os.getenv("SARVAM_MODEL", "sarvam-105b")))
+    if primary.name != "gemini" and gemini_key():
+        order.append(GeminiProvider(gemini_key(), os.getenv("GEMINI_MODEL", "gemini-2.5-flash")))
+    errors = []
+    for provider in order:
+        if not provider.available():
+            continue
+        try:
+            return provider.complete(system, user, json_mode=json_mode), provider.name, None
+        except Exception as e:
+            errors.append(f"{provider.name}: {e}")
+            log.warning("%s failed: %s", provider.name, e)
+    return None, "fallback", "; ".join(errors) or None
+
+
 def provider_status() -> dict:
     p = get_provider()
     return {

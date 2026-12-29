@@ -19,7 +19,9 @@ def weekly_report(db: Database, tz_name: str, table_ids: list[str], now: float |
     days = [today - timedelta(days=i) for i in range(6, -1, -1)]
     start_ts = days[0].timestamp()
 
+    # Finished parties drive dwell and turnaround. Parties still seated still count as guests.
     sessions = db.sessions_since(start_ts)
+    open_sessions = [s for s in db.sessions_started_since(start_ts) if s.get("end_ts") is None]
     alerts = db.alerts_since(start_ts, 5000)
 
     per_day = {d.date().isoformat(): {"guests": 0, "parties": 0, "dwell": [], "tables": set()} for d in days}
@@ -34,23 +36,40 @@ def weekly_report(db: Database, tz_name: str, table_ids: list[str], now: float |
         key = dt.date().isoformat()
         if key not in per_day:
             continue
-        dwell = (s["end_ts"] - s["start_ts"]) / 60.0
+        dwell = ((s["end_ts"] - s["start_ts"]) / 60.0) if s.get("end_ts") else None
         pd = per_day[key]
         pd["guests"] += s["guests"]
         pd["parties"] += 1
-        pd["dwell"].append(dwell)
+        if dwell is not None:
+            pd["dwell"].append(dwell)
         hourly_guests[dt.hour] += s["guests"]
         hourly_parties[dt.hour] += 1
         heat[key][dt.hour] += s["guests"]
         pt = per_table[s["table_id"]]
         pt["turns"] += 1
         pt["guests"] += s["guests"]
-        pt["dwell"].append(dwell)
-        dwell_all.append(dwell)
+        if dwell is not None:
+            pt["dwell"].append(dwell)
+            dwell_all.append(dwell)
         if s["first_visit_ts"]:
             first_visit_waits.append(s["first_visit_ts"] - s["start_ts"])
-        if s["cleaned_ts"] and s["end_ts"]:
+        if s.get("cleaned_ts") and s.get("end_ts"):
             turnarounds.append(s["cleaned_ts"] - s["end_ts"])
+
+    for s in open_sessions:
+        dt = datetime.fromtimestamp(s["start_ts"], tz)
+        key = dt.date().isoformat()
+        if key not in per_day:
+            continue
+        pd = per_day[key]
+        pd["guests"] += s["guests"]
+        pd["parties"] += 1
+        hourly_guests[dt.hour] += s["guests"]
+        hourly_parties[dt.hour] += 1
+        heat[key][dt.hour] += s["guests"]
+        pt = per_table[s["table_id"]]
+        pt["turns"] += 1
+        pt["guests"] += s["guests"]
 
     def avg(xs):
         return round(sum(xs) / len(xs), 1) if xs else 0

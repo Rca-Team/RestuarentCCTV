@@ -1,13 +1,15 @@
 """End-of-day owner summary in simple Hindi / English, plus a WhatsApp-ready payload."""
 from __future__ import annotations
 
+import json
 import logging
+import re
 import threading
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .llm import get_provider
+from .llm import complete_with_backup
 from .owner_chat import build_data_pack
 from .privacy import sanitize_for_llm
 
@@ -25,7 +27,7 @@ def _fallback_text(pack: dict, lang: str, name: str) -> tuple[str, str]:
         f"Lunch: {today.get('lunch_parties', 0)} parties / {today.get('lunch_guests', 0)} guests\n"
         f"Avg table time: {today.get('avg_dwell_min', 0)} min\n"
         f"Alerts in 24h: {n_alerts}\n"
-        f"Week peak hour: {k.get('peak_hour', '-')}  ·  Avg first waiter visit: {k.get('avg_first_visit_wait_min', 0)} min\n"
+        f"Week peak hour: {k.get('peak_hour') if k.get('peak_hour') not in (None, '', '-') else 'not clear yet'}  ·  Avg first waiter visit: {k.get('avg_first_visit_wait_min', 0)} min\n"
         f"Counts only — no video or faces were used."
     )
     hi = (
@@ -34,10 +36,30 @@ def _fallback_text(pack: dict, lang: str, name: str) -> tuple[str, str]:
         f"लंच: {today.get('lunch_parties', 0)} पार्टी / {today.get('lunch_guests', 0)} मेहमान\n"
         f"औसत टेबल समय: {today.get('avg_dwell_min', 0)} मिनट\n"
         f"24 घंटे में अलर्ट: {n_alerts}\n"
-        f"हफ़्ते का पीक: {k.get('peak_hour', '-')}  ·  पहली वेटर विज़िट: {k.get('avg_first_visit_wait_min', 0)} मिनट\n"
+        f"हफ़्ते का पीक: {k.get('peak_hour') if k.get('peak_hour') not in (None, '', '-') else 'अभी साफ़ नहीं'}  ·  पहली वेटर विज़िट: {k.get('avg_first_visit_wait_min', 0)} मिनट\n"
         f"सिर्फ़ गिनती — कोई वीडियो या चेहरा इस्तेमाल नहीं हुआ।"
     )
     return en, hi
+
+
+def split_bilingual_summary(text: str) -> tuple[str, str] | None:
+    """Turn a model reply into plain EN and HI text. Drops markdown fences and JSON wrappers."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    fenced = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
+    fenced = re.sub(r"\s*```$", "", fenced).strip()
+    if fenced.startswith("{") and fenced.endswith("}"):
+        try:
+            obj = json.loads(fenced)
+        except json.JSONDecodeError:
+            obj = None
+        if isinstance(obj, dict):
+            en = str(obj.get("EN") or obj.get("en") or "").strip()
+            hi = str(obj.get("HI") or obj.get("hi") or "").strip()
+            if en or hi:
+                return en or hi, hi or en
+    return None
 
 
 def build_summary(db, pipeline, settings, make_report=None) -> dict:
@@ -45,28 +67,31 @@ def build_summary(db, pipeline, settings, make_report=None) -> dict:
     lang = getattr(settings, "ai_language", "en")
     name = settings.restaurant_name
     en, hi = _fallback_text(pack, lang, name)
-    provider = get_provider(prefer_indic=lang in ("hi", "hinglish"))
     used = "fallback"
-    if provider.available():
-        try:
-            prompt = (
-                "Write a short end-of-day summary for the restaurant owner in simple English "
-                "AND simple Hindi. Use only this JSON. No video. Two sections labelled EN and HI.\n"
-                + str(sanitize_for_llm(pack))
-            )
-            text = provider.complete("You write concise bilingual restaurant summaries.", prompt)
-            if text:
-                # keep bilingual fallback structure if the model already returned both
-                if "HI" in text.upper() or any("\u0900" <= c <= "\u097f" for c in text):
-                    en, hi = text, hi if "HI" not in text.upper() else hi
-                    if any("\u0900" <= c <= "\u097f" for c in text) and "EN" not in text.upper():
-                        hi = text
-                else:
-                    en = text
-                used = provider.name
-        except Exception as e:
-            log.warning("daily summary LLM failed: %s", e)
-    body = f"{en}\n\n{hi}" if lang != "en" else f"{en}\n\n{hi}"
+    prose = None
+    prompt = (
+        "Write a short end-of-day summary for the restaurant owner. "
+        "Return plain text only: an English paragraph, then a Hindi paragraph. "
+        "Do not use JSON, markdown, or code fences. Use only this data. No video.\n"
+        + str(sanitize_for_llm(pack))
+    )
+    text, used, err = complete_with_backup(
+        "You write concise bilingual restaurant summaries in plain text.", prompt,
+        prefer_indic=lang in ("hi", "hinglish"),
+    )
+    if text:
+        parsed = split_bilingual_summary(text)
+        if parsed:
+            en, hi = parsed
+        elif any("\u0900" <= c <= "\u097f" for c in text):
+            prose = text.strip()
+            hi = prose
+        else:
+            en = text.strip()
+    elif err:
+        log.warning("daily summary LLM failed: %s", err)
+        used = "fallback"
+    body = prose if prose else f"{en}\n\n{hi}"
     wa = whatsapp_payload(name, body)
     rec = {
         "ts": time.time(),

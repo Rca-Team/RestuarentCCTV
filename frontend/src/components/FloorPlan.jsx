@@ -95,6 +95,18 @@ export default function FloorPlan({ state }) {
       y2: Math.max(...zs.map((z) => z[3])) + 10,
     }
   })
+  // Camera zones can sit on one side of the frame. Crop the drawing to the tables
+  // so the owner sees large, readable table cards instead of a small cluster.
+  const boxes = tables.map((t) => t.bbox || t.zone).filter((b) => b && b.length === 4)
+  const pad = 78
+  const minX = boxes.length ? Math.min(...boxes.map((b) => b[0])) - pad : 0
+  const minY = boxes.length ? Math.min(...boxes.map((b) => b[1])) - pad : 0
+  const maxX = boxes.length ? Math.max(...boxes.map((b) => b[2])) + pad : 960
+  const maxY = boxes.length ? Math.max(...boxes.map((b) => b[3])) + pad : 540
+  const viewX = Math.max(0, minX)
+  const viewY = Math.max(0, minY)
+  const viewW = Math.max(320, maxX - viewX)
+  const viewH = Math.max(240, maxY - viewY)
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70">
@@ -104,7 +116,7 @@ export default function FloorPlan({ state }) {
       </div>
 
       <div className="p-3">
-        <svg viewBox="0 0 960 540" style={{ direction: 'ltr' }} className="w-full rounded-lg bg-slate-950">
+        <svg viewBox={`${viewX} ${viewY} ${viewW} ${viewH}`} style={{ direction: 'ltr' }} className="w-full rounded-lg bg-slate-950">
           {bands.map((b) => (
             <g key={b.id}>
               <rect
